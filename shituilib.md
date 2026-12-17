@@ -1,6 +1,6 @@
 # Lumen UI
 
-A dark, rounded Roblox UI library. Layout from the Neverlose CS2 "Recurrence" ClickGui,
+A dark, rounded Roblox UI library.
 
 ```lua
 local Lumen = require(game.ReplicatedStorage.Lumen)
