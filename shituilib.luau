@@ -1,9 +1,6 @@
 --!nocheck
 --[[
 	Lumen UI
-	A dark, rounded Roblox UI library. Structure from the Neverlose CS2 "Recurrence"
-	ClickGui, look and feel pushed toward Iridium.
-
 	Usage (LocalScript):
 		local Lumen = require(ReplicatedStorage.Lumen)
 		local Window = Lumen:CreateWindow({ Title = "Lumen", Sidebar = true })
