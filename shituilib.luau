@@ -24,32 +24,6 @@ local TextService = game:GetService("TextService")
 
 local LocalPlayer = Players.LocalPlayer
 
--- Executor only: switch on every blur-related engine flag (FFlag tracker list) so
--- UIBlur renders on this client. Each call is guarded: missing setfflag or an
--- unknown flag just gets skipped.
-do
-	local setflag = (getgenv and getgenv().setfflag) or (getfenv and getfenv(0).setfflag)
-	if type(setflag) == "function" then
-		for _, name in ipairs({
-			"FFlagUIBlurBetaFeature",
-			"FFlagUseSignalsForScreenGuiBlur",
-			"DFFlagUIIgnoreGuiOnTopOfCoreBlur",
-			"DFFlagUIShadowClampBlurRadius",
-			"DFFlagUIShadowDontScaleBlurRadiusByParentScale",
-			"FFlagUIShadowCssBlurSemantics",
-			"FFlagFixBlurryImages",
-			"FFlagUserVRRemoveLuaEdgeBlur",
-			"FFlagExplorerFixBlurryTextHopefully",
-			"FFlagStudioHideTooltipsOnBlur2",
-		}) do
-			local ok = pcall(setflag, name, "true")
-			if not ok then
-				pcall(setflag, name, true)
-			end
-		end
-	end
-end
-
 local Lumen = {
 	Version = "1.0.0",
 	Flags = {},
@@ -87,9 +61,9 @@ local Theme = {
 	Notification = Color3.fromRGB(17, 17, 18), -- toasts: popup-toned pill, squircle outline, soft dark glow
 	NotificationTransparency = 0.14,
 	NotificationIndicator = Color3.fromRGB(152, 164, 184), -- left bar (Recurrence colour); Notify{Color} overrides
-	Widget = Color3.fromRGB(18, 18, 20), -- HUD widgets (HotKeys header pill)
+	Widget = Color3.fromRGB(18, 18, 20), -- HUD widgets (Hotkeys header pill)
 	WidgetTransparency = 0.14,
-	WidgetChip = Color3.fromRGB(30, 30, 32), -- HotKeys key/name chips
+	WidgetChip = Color3.fromRGB(30, 30, 32), -- Hotkeys key/name chips
 
 	Squircle = true, -- continuous corners via generated 9-slice images
 	Blur = true, -- UIBlur behind the window, popups, tooltips and notifications
@@ -3812,11 +3786,11 @@ local function toKey(v)
 	return nil
 end
 
--- Hotkey sources feed the HotKeys widget. Each returns a list of
+-- Hotkey sources feed the Hotkeys widget. Each returns a list of
 -- { Id, Name, Key = KeyCode/UserInputType or nil, Mode, Active } entries.
-local function addHotkeySource(window, fn)
-	window._hotkeySources = window._hotkeySources or {}
-	table.insert(window._hotkeySources, fn)
+local function addHotkeysource(window, fn)
+	window._Hotkeysources = window._Hotkeysources or {}
+	table.insert(window._Hotkeysources, fn)
 end
 
 local function buildKeybind(container, controls, o, layoutOrder)
@@ -3988,9 +3962,9 @@ function Container:AddKeybind(o)
 	local el = buildKeybind(self, controls, o, 10)
 	el.Row, el.Label, el.Controls = row, label, controls
 	el:_register()
-	-- capture-only fields (e.g. the Key row inside a switch's bind panel) aren't hotkeys
+	-- capture-only fields (e.g. the Key row inside a switch's bind panel) aren't Hotkeys
 	if o.Hotkeys ~= false and not o.CaptureOnly then
-		addHotkeySource(self.Window, function()
+		addHotkeysource(self.Window, function()
 			if el.Value == nil or not el.Row.Parent then
 				return {}
 			end
@@ -4021,7 +3995,7 @@ function Element:AddKeybind(o)
 	local el = buildKeybind(self.Container, self.Controls, o, 3)
 	el:_register()
 	if o.Hotkeys ~= false then
-		addHotkeySource(self.Container.Window, function()
+		addHotkeysource(self.Container.Window, function()
 			if el.Value == nil or (target.Row and not target.Row.Parent) then
 				return {}
 			end
@@ -4101,7 +4075,7 @@ attachBindMenu = function(container, el, triggers)
 		end
 		return v and "on" or "off"
 	end
-	addHotkeySource(window, function()
+	addHotkeysource(window, function()
 		local out = {}
 		if el.Row and not el.Row.Parent then
 			return out
@@ -5521,8 +5495,8 @@ local THEME_EDITABLE = {
 	{ "Segmented", "Segmented" },
 	{ "Popup", "Popups", true },
 	{ "Notification", "Notifications", true },
-	{ "Widget", "HotKeys", true },
-	{ "WidgetChip", "HotKeys chips" },
+	{ "Widget", "Hotkeys", true },
+	{ "WidgetChip", "Hotkeys chips" },
 	{ "Text", "Text" },
 	{ "SubText", "Secondary text" },
 	{ "Muted", "Muted text" },
@@ -6168,7 +6142,7 @@ function Window:OpenThemeEditor(anchor)
 	return f
 end
 
--- HotKeys widget -------------------------------------------------------------------
+-- Hotkeys widget -------------------------------------------------------------------
 -- A HUD list of the keybinds in this window (Recurrence "Hotkeys" in Lumen's theme):
 -- a header pill, then one row per bind with a key chip and a name chip. While the
 -- menu is closed it lists the binds whose feature is on; while it's open it lists
@@ -6282,7 +6256,7 @@ function Window:AddHotkeys(o)
 		Parent = body,
 	}, { list(Enum.FillDirection.Horizontal, 7, Enum.HorizontalAlignment.Center, Enum.VerticalAlignment.Center) })
 	local titleLabel = txt({
-		Text = o.Title or "HotKeys",
+		Text = o.Title or "Hotkeys",
 		TextSize = 12,
 		FontFace = F(W.SemiBold),
 		AutomaticSize = Enum.AutomaticSize.X,
@@ -6326,7 +6300,7 @@ function Window:AddHotkeys(o)
 	end
 	-- the header has to fit its own title too
 	local function headerNeed()
-		return textWidth(o.Title or "HotKeys", 12, W.SemiBold) + 30
+		return textWidth(o.Title or "Hotkeys", 12, W.SemiBold) + 30
 	end
 
 	local entries = {} -- in order of arrival
@@ -6416,7 +6390,7 @@ function Window:AddHotkeys(o)
 
 	local function gather()
 		local out = {}
-		for _, src in ipairs(window._hotkeySources or {}) do
+		for _, src in ipairs(window._Hotkeysources or {}) do
 			local ok, list_ = pcall(src)
 			if ok then
 				for _, e in ipairs(list_) do
