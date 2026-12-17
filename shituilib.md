@@ -21,9 +21,6 @@ local more = t:AddSettings()             -- the "..." button → popover
 more:AddSlider({ Name = "Radius", Min = 0, Max = 100 })
 ```
 
-Run the showcase with Rojo (`rojo serve`) or paste `src/Lumen.lua` into a ModuleScript
-named `Lumen` in ReplicatedStorage and `src/Example.client.lua` into a LocalScript.
-
 ## Icons
 `Icon` accepts an asset (`"rbxassetid://123"`, a number, `rbxthumb://…`) or a built-in
 icon name: `chevron-down`, `chevron-up`, `chevron-left`, `chevron-right`, `updown`, `dots`,
