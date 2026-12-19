@@ -3215,6 +3215,16 @@ local function checkerboard(parent, w, h, radius, exponent)
 	return fallback
 end
 
+-- One palette per Lumen session. Only open pickers need live GUI updates.
+local sharedPresets, openPalettes = {}, {}
+local copiedColor, copiedAlpha
+
+local function refreshPalettes()
+	for _, sync in pairs(openPalettes) do
+		sync()
+	end
+end
+
 local function buildColorPicker(container, controls, o, layoutOrder)
 	local window = container.Window
 	local el = Element.new(container, "ColorPicker", o)
@@ -3475,7 +3485,7 @@ local function buildColorPicker(container, controls, o, layoutOrder)
 	local pl = list(Enum.FillDirection.Horizontal, 6, Enum.HorizontalAlignment.Left, Enum.VerticalAlignment.Center)
 	pl.Wraps = true
 	pl.Parent = palette
-	el.Presets = {}
+	el.Presets = sharedPresets
 	local MAX_PRESETS = o.MaxPresets or 15
 	local PS = 20
 
@@ -3533,7 +3543,7 @@ local function buildColorPicker(container, controls, o, layoutOrder)
 	local dotShape = Theme.Squircle and squircleShape(PS)
 	local dotRing = dotShape and squircleShape(PS, 1.5)
 	local addBtn
-	local function presetDot(c)
+	local function presetDot(c, index)
 		local b = create("ImageButton", {
 			Name = "Preset",
 			AutoButtonColor = false,
@@ -3541,7 +3551,7 @@ local function buildColorPicker(container, controls, o, layoutOrder)
 			BackgroundTransparency = 1,
 			ImageColor3 = c,
 			ImageTransparency = 1,
-			LayoutOrder = #el.Presets + 2,
+			LayoutOrder = index + 1,
 			Parent = palette,
 		})
 		local ring
@@ -3577,9 +3587,8 @@ local function buildColorPicker(container, controls, o, layoutOrder)
 			local i = table.find(el.Presets, c)
 			if i then
 				table.remove(el.Presets, i)
+				refreshPalettes()
 			end
-			b:Destroy()
-			addBtn.Visible = #el.Presets < MAX_PRESETS
 		end)
 		window:_tooltip(b, "#" .. string.upper(c:ToHex()) .. "  ·  right-click to remove")
 		return b
@@ -3603,6 +3612,24 @@ local function buildColorPicker(container, controls, o, layoutOrder)
 		paintIcon(plus, bs.hover and Theme.Text or Theme.SubText)
 	end)
 	window:_tooltip(addBtn, "Save colour as preset")
+	local dots = {}
+	local function syncPresets()
+		for color, button in pairs(dots) do
+			if not table.find(sharedPresets, color) then
+				dots[color] = nil
+				button:Destroy()
+			end
+		end
+		for i, color in ipairs(sharedPresets) do
+			local button = dots[color] or presetDot(color, i)
+			button.LayoutOrder = i + 1
+			dots[color] = button
+		end
+		addBtn.Visible = #sharedPresets < MAX_PRESETS
+	end
+	well.Destroying:Connect(function()
+		openPalettes[well] = nil
+	end)
 	function el:AddPreset(c)
 		if #self.Presets >= MAX_PRESETS then
 			return
@@ -3613,8 +3640,7 @@ local function buildColorPicker(container, controls, o, layoutOrder)
 			end
 		end
 		table.insert(self.Presets, c)
-		presetDot(c)
-		addBtn.Visible = #self.Presets < MAX_PRESETS
+		refreshPalettes()
 	end
 	addBtn.Activated:Connect(function()
 		el:AddPreset(el.Value)
@@ -3685,13 +3711,35 @@ local function buildColorPicker(container, controls, o, layoutOrder)
 		if idx then
 			window:_closePopupAt(idx)
 		else
+			openPalettes[well] = syncPresets
+			syncPresets()
 			wellOpen = true
 			renderWell()
 			window:_openPopup(popup, well, "below-right", function()
+				openPalettes[well] = nil
 				wellOpen = false
 				renderWell()
 			end)
 		end
+	end)
+
+	well.MouseButton2Click:Connect(function()
+		window:ContextMenu({
+			Width = 132, Compact = true, Temporary = true,
+			Items = {
+				{ Text = "Copy", Callback = function()
+					copiedColor = el.Value
+					copiedAlpha = hasAlpha and el.Transparency or nil
+				end },
+				{ Text = "Paste", Muted = copiedColor == nil, Callback = function()
+					if copiedColor then
+						el:Set(copiedColor, hasAlpha and copiedAlpha or nil)
+					else
+						window:Notify({ Title = "Paste", Content = "Copy a colour first." })
+					end
+				end },
+			},
+		}, well, "below-right")
 	end)
 
 	function el:Set(color, transparency, silent)
@@ -4265,11 +4313,17 @@ attachBindMenu = function(container, el, triggers)
 	-- buttons use their right-click; plain frames (slider / dropdown rows) watch MB2
 	local lastOpen = 0
 	local function trigger()
+		local at = pointer()
+		for _, child in ipairs(el.Controls:GetChildren()) do
+			if child.Name == "Swatch" and child.Visible and inside(child, at) then
+				return
+			end
+		end
 		if os.clock() - lastOpen < 0.2 then
 			return -- a row and the control on it both saw the same click
 		end
 		lastOpen = os.clock()
-		openMenu(pointer())
+		openMenu(at)
 	end
 	for _, t in ipairs(triggers) do
 		if t:IsA("GuiButton") then
