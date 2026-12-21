@@ -3590,7 +3590,7 @@ local function buildColorPicker(container, controls, o, layoutOrder)
 				refreshPalettes()
 			end
 		end)
-		window:_tooltip(b, "#" .. string.upper(c:ToHex()) .. "  ·  right-click to remove")
+		window:_tooltip(b, "#" .. string.upper(c:ToHex()) .. "  Â·  right-click to remove")
 		return b
 	end
 	addBtn = create("TextButton", {
@@ -3878,6 +3878,9 @@ local function buildKeybind(container, controls, o, layoutOrder)
 	local dots = Icon("dots", 16, accentText(), pillBody)
 	local listening = false
 	local function setListening(v)
+		if v and Lumen._cancelCapture then
+			Lumen._cancelCapture()
+		end
 		if v == listening then
 			return
 		end
@@ -3905,24 +3908,47 @@ local function buildKeybind(container, controls, o, layoutOrder)
 		tweenBg(pill, 0.2, Theme.Control)
 	end)
 	
+	local function cancelCapture()
+		setListening(false)
+		if Lumen._cancelCapture == cancelCapture then
+			Lumen._cancelCapture = nil
+		end
+		render()
+	end
+	pill.Destroying:Connect(function()
+		setListening(false)
+		if Lumen._cancelCapture == cancelCapture then
+			Lumen._cancelCapture = nil
+		end
+	end)
 	pill.Activated:Connect(function()
 		setListening(true)
+		Lumen._cancelCapture = cancelCapture
 		render()
 	end)
 	pill.MouseButton2Click:Connect(function()
-		if o.CaptureOnly then
+		if o.CaptureOnly or listening then
 			return
 		end
 		-- right click cycles the mode
 		local modes = { "Toggle", "Hold", "Always" }
 		el.Mode = modes[(table.find(modes, el.Mode) or 1) % 3 + 1]
 		el.State = el.Mode == "Always"
+		if el._syncMode then
+			el._syncMode()
+		else
+			el:_fire(el.State)
+		end
 		window:Notify({ Title = "Keybind mode", Content = (o.Name or "Keybind") .. ": " .. el.Mode, Duration = 1.5 })
 		render()
 	end)
-	window:_tooltip(pill, o.Tooltip or (o.CaptureOnly and "Click, then press a key · Esc clears" or "Click to rebind · right-click for mode"))
+	window:_tooltip(pill, o.Tooltip or (o.CaptureOnly and "Click, then press a key Â· Esc clears" or "Click to rebind Â· right-click for mode"))
 
 	function el:Set(key, silent)
+		if self.Mode == "Hold" and self.State then
+			self.State = false
+			self:_fire(false)
+		end
 		self.Value = toKey(key)
 		render()
 		if not silent and o.ChangedCallback then
@@ -3948,6 +3974,7 @@ local function buildKeybind(container, controls, o, layoutOrder)
 
 	window:_conn(UserInputService.InputBegan:Connect(function(input)
 		if listening then
+			Lumen._lastCapture = input
 			local key
 			if input.UserInputType == Enum.UserInputType.Keyboard then
 				key = input.KeyCode
@@ -3975,21 +4002,34 @@ local function buildKeybind(container, controls, o, layoutOrder)
 			el:Set(key)
 			return
 		end
-		if o.CaptureOnly or UserInputService:GetFocusedTextBox() then
-			return
-		end
-		if matches(input) then
-			if el.Mode == "Toggle" then
-				el.State = not el.State
-			elseif el.Mode == "Hold" then
-				el.State = true
+		-- Capture handlers must finish before any bind consumes this input.
+		task.defer(function()
+			if o.CaptureOnly or (Lumen._listening or 0) > 0 or input == Lumen._lastCapture
+				or not pill.Parent or UserInputService:GetFocusedTextBox() then
+				return
 			end
-			render()
-			el:_fire(el.State)
-		end
+			if matches(input) then
+				if el.Mode == "Toggle" then
+					el.State = not el.State
+				elseif el.Mode == "Hold" then
+					el.State = true
+				end
+				render()
+				el:_fire(el.State)
+			end
+		end)
 	end))
 	window:_conn(UserInputService.InputEnded:Connect(function(input)
 		if el.Mode == "Hold" and matches(input) and el.State then
+			el.State = false
+			render()
+			el:_fire(false)
+		end
+	end))
+
+	window:_conn(UserInputService.WindowFocusReleased:Connect(function()
+		cancelCapture()
+		if el.Mode == "Hold" and el.State then
 			el.State = false
 			render()
 			el:_fire(false)
@@ -4025,9 +4065,10 @@ function Element:AddKeybind(o)
 	o.Name = o.Name or self.Options.Name
 	local target = self
 	local userCb = o.Callback
+	local el
 	o.Callback = function(state)
 		if target.Kind == "Toggle" then
-			if o.Mode == "Hold" then
+			if el and el.Mode ~= "Toggle" then
 				target:Set(state)
 			else
 				target:Set(not target.Value)
@@ -4037,7 +4078,13 @@ function Element:AddKeybind(o)
 			userCb(state)
 		end
 	end
-	local el = buildKeybind(self.Container, self.Controls, o, 3)
+	el = buildKeybind(self.Container, self.Controls, o, 3)
+	el._syncMode = function()
+		if target.Kind == "Toggle" then
+			target:Set(el.State)
+		end
+		if userCb then safeCall(userCb, el.State) end
+	end
 	el:_register()
 	if o.Hotkeys ~= false then
 		addHotkeysource(self.Container.Window, function()
@@ -4338,25 +4385,36 @@ attachBindMenu = function(container, el, triggers)
 	end
 
 	window:_conn(UserInputService.InputBegan:Connect(function(input)
-		if #el.Binds == 0 or (Lumen._listening or 0) > 0 or input == Lumen._lastCapture then
-			return
-		end
-		if UserInputService:GetFocusedTextBox() then
-			return
-		end
-		for _, b in ipairs(el.Binds) do
-			if keyMatches(b.Key, input) then
-				if b.Mode == "Hold" then
-					if not b._held then
-						b._held, b._holdPrev = true, el.Value
+		task.defer(function()
+			if (el.Row and not el.Row.Parent) or #el.Binds == 0 or (Lumen._listening or 0) > 0 or input == Lumen._lastCapture then
+				return
+			end
+			if UserInputService:GetFocusedTextBox() then
+				return
+			end
+			for _, b in ipairs(el.Binds) do
+				if keyMatches(b.Key, input) then
+					if b.Mode == "Hold" then
+						if not b._held then
+							b._held, b._holdPrev = true, el.Value
+							el:Set(b.Value)
+						end
+					elseif same(el.Value, b.Value) then
+						el:Set(offValue(b))
+					else
+						b._prev = el.Value
 						el:Set(b.Value)
 					end
-				elseif same(el.Value, b.Value) then
-					el:Set(offValue(b))
-				else
-					b._prev = el.Value
-					el:Set(b.Value)
 				end
+			end
+		end)
+	end))
+	window:_conn(UserInputService.WindowFocusReleased:Connect(function()
+		for i = #el.Binds, 1, -1 do
+			local b = el.Binds[i]
+			if b._held then
+				b._held = false
+				el:Set(b._holdPrev)
 			end
 		end
 	end))
@@ -5776,7 +5834,7 @@ local function seedThemes()
 	local selected = fsRead(nil, "theme.txt")
 	if selected and selected ~= Lumen.ThemeName and findTheme(selected) then
 		task.defer(function()
-			Lumen:ApplyTheme(selected)
+				Lumen:ApplyTheme(selected)
 		end)
 	end
 end
@@ -6478,7 +6536,7 @@ function Window:AddHotkeys(o)
 			live[e.Id] = true
 			local tag = e.Key and keyName(e.Key) or "-"
 			if e.Mode == "Hold" then
-				tag ..= " · hold"
+				tag ..= " Â· hold"
 			end
 			if en.Tag ~= tag or en.NameText ~= e.Name then
 				en.Tag, en.NameText = tag, e.Name
@@ -7496,8 +7554,13 @@ function Lumen:CreateWindow(o)
 			input.KeyCode == self.ToggleKey
 			and not UserInputService:GetFocusedTextBox()
 			and (Lumen._listening or 0) <= 0
+			and input ~= Lumen._lastCapture
 		then
-			self:Toggle()
+			task.defer(function()
+				if (Lumen._listening or 0) <= 0 and input ~= Lumen._lastCapture and gui.Parent then
+					self:Toggle()
+				end
+			end)
 		end
 	end))
 
